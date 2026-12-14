@@ -15,7 +15,7 @@ use yii\web\AssetBundle;
 class JsTreeAsset extends AssetBundle
 {
     
-    public $sourcePath = '@vendor/vakata/jstree/dist';
+    public $sourcePath = '@bower/jstree/dist';
     
     public $js = [
         'jstree.min.js',
@@ -23,6 +23,16 @@ class JsTreeAsset extends AssetBundle
     public $css = [
         'themes/default/style.min.css',
     ];
+    public function init()
+    {
+        // composer.json requires bower-asset/jstree. Older installations
+        // still have vakata/jstree; use it when the bower copy is missing.
+        if (!is_dir(\Yii::getAlias($this->sourcePath, false) ?: '')
+            && is_dir(\Yii::getAlias('@vendor/vakata/jstree/dist')))
+            $this->sourcePath = '@vendor/vakata/jstree/dist';
+        parent::init();
+    }
+
     public $depends = [
         'yii\web\JqueryAsset',
         'studio255\jstree\JsTreeBridgeAsset'

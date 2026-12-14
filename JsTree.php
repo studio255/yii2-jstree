@@ -137,6 +137,20 @@ class JsTree extends Widget
      */
     public $initialOpenId = false;
 
+    /**
+     * @var bool Ask before a click on another node replaces a form in the
+     * result div that has unsaved changes (form.jstree-form). Editors that do
+     * not fire input/change events (e.g. CKEditor) can call
+     * jstreeSetDirty(true) themselves. Off by default.
+     */
+    public $confirmUnsaved = false;
+
+    /**
+     * @var bool Scroll the page to the top after a node was loaded into the
+     * result div. Off by default.
+     */
+    public $scrollTopOnLoad = false;
+
     // NOT IMPLEMENTED, DEVEPOLMENT
     public $showIcons;              // Show Type/Icons in Tree
     public $modelCondition;         // not implementes yet, additionl conditions
@@ -164,12 +178,14 @@ class JsTree extends Widget
 
 
         $standardMsg = [
-            "confirmdelete" => "Löschen? Sine Sie sicher?",
+            "confirmdelete" => "Löschen? Sind Sie sicher?",
             "nothere" => "An dieser Stelle leider nicht möglich!",
             "itemnotexisting" => "Das Element existiert nicht!",
             "itemcantdel" => "Das Element kann nicht gelöscht werden!",
             "itemnodeletchildren" => "Das Element hat weitere Unterebenen und kann daher nicht gelöscht werden!",
-            "newNode" => "New Entry"
+            "newNode" => "Neuer Eintrag",
+            "savefailed" => "Die Änderung konnte nicht gespeichert werden.",
+            "unsaved" => "Es gibt ungespeicherte Änderungen. Trotzdem wechseln?",
         ];
 
         if(!empty($this->jstreeMsg))
@@ -182,19 +198,19 @@ class JsTree extends Widget
             $this->jstreeContextMenue = [
                 "edit" => [
                     "text" => "Bearbeiten",
-                    "icon" => "glyphicon glyphicon-pencil"
+                    "icon" => "fa-solid fa-pen"
                 ],
                 "create" => [
                     "text" => "Neu",
-                    "icon" => "glyphicon glyphicon-th-list"
+                    "icon" => "fa-solid fa-plus"
                 ],
                 "rename" => [
                     "text" => "Umbenennen",
-                    "icon" => "glyphicon glyphicon-transfer"
+                    "icon" => "fa-solid fa-i-cursor"
                 ],
                 "remove" => [
                     "text" => "Löschen",
-                    "icon" => "glyphicon glyphicon-trash"
+                    "icon" => "fa-solid fa-trash"
                 ],
             ];
         }
@@ -205,25 +221,25 @@ class JsTree extends Widget
                     "max_children" => -1,
                     "max_depth" => -1,
                     "valid_children" => -1,
-                    "icon" => "glyphicon glyphicon-th-list"
+                    "icon" => "fa-regular fa-folder"
                 ],
                 "default" => [
                     "max_children" => -1,
                     "max_depth" => -1,
                     "valid_children" => -1,
-                    "icon" => "glyphicon glyphicon-list-alt"
+                    "icon" => "fa-regular fa-file"
                 ],
                 "online" => [
                     "max_children" => 0,
                     "max_depth" => 0,
                     "valid_children" => 0,
-                    "icon" => "glyphicon glyphicon-ok-sign"
+                    "icon" => "fa-solid fa-circle-check"
                 ],
                 "offline" => [
                     "max_children" => 0,
                     "max_depth" => 0,
                     "valid_children" => 0,
-                    "icon" => "glyphicon glyphicon-minus-sign"
+                    "icon" => "fa-solid fa-circle-minus"
                 ],
             ];
         }
@@ -235,6 +251,10 @@ class JsTree extends Widget
         $this->getView()->registerJs("var jstreeContextMenue = " . Json::encode($this->jstreeContextMenue) . ";", View::POS_HEAD);
         $this->getView()->registerJs("var jstreeMsg = " . Json::encode($this->jstreeMsg) . ";", View::POS_HEAD);
         $this->getView()->registerJs("var initialOpenId = " . Json::encode($this->initialOpenId) . ";", View::POS_HEAD);
+        $this->getView()->registerJs("var jstreeOptions = " . Json::encode([
+            'confirmUnsaved' => (bool)$this->confirmUnsaved,
+            'scrollTopOnLoad' => (bool)$this->scrollTopOnLoad,
+        ]) . ";", View::POS_HEAD);
 
 
         // Use with ActiveRecord Model and all Actions
@@ -321,13 +341,16 @@ class JsTree extends Widget
             if ($operation == "move") {
                 $modelName = $this->modelName;
                 $model = $modelName::findOne($_POST["id"]);
+                if (!$model)
+                    self::sendJSON(array('status' => 0, 'error' => $this->jstreeMsg['itemnotexisting'] ?? ""));
+                $parent = $this->requestParent();
                 if ($model) {
-                    $model->{$this->modelPropertyParentId} = $_POST["parent"];
+                    $model->{$this->modelPropertyParentId} = $parent;
                     $model->{$this->modelPropertyPosition} = $_POST["position"];
 
                     // find all in the same node but without already re-orderd item
                     $sort = $modelName::find()
-                            ->where([$this->modelPropertyParentId => $_POST["parent"]])
+                            ->where([$this->modelPropertyParentId => $parent])
                             ->andWhere(['!=', $this->modelPropertyId, $_POST["id"]])
                             ->orderBy($this->modelPropertyPosition)
                             ->all();
@@ -348,6 +371,7 @@ class JsTree extends Widget
 
                     if ($model->save())
                         self::sendJSON(array('status' => 1));
+                    self::sendJSON(array('status' => 0, 'error' => self::errorText($model)));
                 }
             }
             if ($operation == "create") {
@@ -360,7 +384,7 @@ class JsTree extends Widget
                     $model->attributes = $duplicate_model->attributes;
                 }
 
-                $model->{$this->modelPropertyParentId} = $_POST["parent"];
+                $model->{$this->modelPropertyParentId} = $this->requestParent();
                 $model->{$this->modelPropertyPosition} = $_POST["position"];
                 if (!empty($this->modelPropertyType) && !empty($_POST["type"]))
                     $model->{$this->modelPropertyType} = $_POST["type"];
@@ -373,21 +397,20 @@ class JsTree extends Widget
                 if ($model->save())
                     self::sendJSON(array('status' => 1, 'id' => $model->{$this->modelPropertyId}));
                 else {
-                    $err_txt = "";
-                    foreach($model->errors as $err) {
-                        $err_txt.=$err[0];
-                    }
-                    self::sendJSON(array('status' => 0, 'err_msg' => $err_txt));
+                    $err_txt = self::errorText($model);
+                    self::sendJSON(array('status' => 0, 'err_msg' => $err_txt, 'error' => $err_txt));
                 }
             }
             if ($operation == "rename") {
                 $modelName = $this->modelName;
                 $model = $modelName::findOne($_POST["id"]);
+                if (!$model)
+                    self::sendJSON(array('status' => 0, 'error' => $this->jstreeMsg['itemnotexisting'] ?? ""));
                 $model->{$this->modelPropertyName} = $_POST["text"];
                 if ($model->save())
                     self::sendJSON(array('status' => 1));
                 else
-                    print_r($model->getErrors());
+                    self::sendJSON(array('status' => 0, 'error' => self::errorText($model)));
             }
             if ($operation == "delete") {
                 // check for children
@@ -415,6 +438,27 @@ class JsTree extends Widget
         else {
             return false;
         }
+    }
+
+    /*
+     * Parent id from the request. jsTree sends "#" for nodes on the top
+     * level of the tree; those belong to modelFirstParentId.
+     */
+    protected function requestParent() {
+        $parent = $_POST["parent"] ?? null;
+        if ($parent === null || $parent === '' || $parent === '#')
+            return $this->modelFirstParentId;
+        return $parent;
+    }
+
+    /*
+     * First validation error of each attribute as one line
+     */
+    protected static function errorText($model) {
+        $txt = [];
+        foreach ($model->getErrors() as $err)
+            $txt[] = $err[0];
+        return implode(" ", $txt);
     }
 
     /*

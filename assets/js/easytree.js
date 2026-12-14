@@ -1,10 +1,29 @@
-/* Version 0.9 */
+/* Version 1.0.19 */
+
+if (typeof jstreeOptions === 'undefined') var jstreeOptions = {};
+
+/* Unsaved changes in the result div (option confirmUnsaved) */
+var jstreeDirty = false;
+function jstreeSetDirty(dirty) {
+    jstreeDirty = !!dirty;
+}
+
+/* Something went wrong on the server: tell and reload, so the tree shows the stored state */
+function jstreeFailed(r) {
+    var msg = (typeof jstreeMsg !== 'undefined' && jstreeMsg.savefailed) ? jstreeMsg.savefailed : 'Error';
+    if (r && r.error) msg += "\n" + r.error;
+    alert(msg);
+    window.location.reload();
+}
 
 // ACTIVE RECORD VERSION
 if (typeof jsonurl === 'undefined') {
     
     if(url_default.indexOf('?')<0) var chainCharakter = '?'; 
     else var chainCharakter = '&'
+
+    var jstreeCurrentNode = null;   // node shown in the result div
+    var jstreeReselect = false;     // selection is being restored, do not load
     var jsonurl = url_default + chainCharakter + "easytree=fulljson";
 
     $.getJSON(jsonurl, function (jsdata) {
@@ -46,7 +65,7 @@ if (typeof jsonurl === 'undefined') {
                                             type: "GET",
                                             url: url_click + chainCharakter + 'id=' + obj.id.replace("id", ""),
                                             success: function (data, textStatus) {
-                                                $(".result").html(data);
+                                                jstreeShowResult(data);
                                             },
                                             error: function () {
                                                 alert('Error loading Page!');
@@ -58,7 +77,7 @@ if (typeof jsonurl === 'undefined') {
                                 }
                         }
                         if(typeof edit.icon!=="undefined") context_items.edit.icon = edit.icon;
-                        else context_items.edit.icon = "glyphicon glyphicon-pencil";
+                        else context_items.edit.icon = "fa-solid fa-pen";
                     }
                     
                     // Create/New Menü 
@@ -105,7 +124,7 @@ if (typeof jsonurl === 'undefined') {
                             
                         }
                         if(typeof create.icon!=="undefined") context_items.create.icon = create.icon;
-                        else context_items.create.icon = "glyphicon glyphicon-th-list";
+                        else context_items.create.icon = "fa-solid fa-plus";
                     };
                     
                     // Rename Menu
@@ -120,7 +139,7 @@ if (typeof jsonurl === 'undefined') {
                             }
                         }
                         if(typeof rename.icon!=="undefined") context_items.rename.icon = rename.icon;
-                        else context_items.rename.icon = "glyphicon glyphicon-transfer";
+                        else context_items.rename.icon = "fa-solid fa-i-cursor";
                     };
                     
                     // Duplicate Menu
@@ -137,7 +156,7 @@ if (typeof jsonurl === 'undefined') {
                             }
                         }
                         if(typeof duplicate.icon!=="undefined") context_items.duplicate.icon = duplicate.icon;
-                        else context_items.duplicate.icon = "glyphicon glyphicon-duplicate";
+                        else context_items.duplicate.icon = "fa-regular fa-copy";
                     };
                     
                     // Delete Menu 
@@ -177,7 +196,7 @@ if (typeof jsonurl === 'undefined') {
                             }
                         }
                         if(typeof remove.icon!=="undefined") context_items.remove.icon = remove.icon;
-                        else context_items.remove.icon = "glyphicon glyphicon-trash";
+                        else context_items.remove.icon = "fa-solid fa-trash";
                     };
                     
                     // check if contect menu elements should be removed because of a special node type
@@ -208,10 +227,10 @@ if (typeof jsonurl === 'undefined') {
                     "parent": data.parent.replace("id", ""),
                 },
                 success: function (r) {
-                    if (!r.status) {
-                        // rollback v3 ??
-                        // $.jstree.rollback(data.rlbk);
-                    }
+                    if (!r || !r.status) jstreeFailed(r);
+                },
+                error: function () {
+                    jstreeFailed();
                 }
             });
         }).on("create_node.jstree", function (e, data) {
@@ -250,22 +269,32 @@ if (typeof jsonurl === 'undefined') {
                     "text": data.text,
                 },
                 success: function (r) {
-                    if (!r.status) {
-                        // rollback v3 ??
-                        // $.jstree.rollback(data.rlbk);
-                    }
+                    if (!r || !r.status) jstreeFailed(r);
+                },
+                error: function () {
+                    jstreeFailed();
                 }
             });
         }).on("select_node.jstree", function (e, data) {
             if ($('.jstree-result').length){
+                if (jstreeReselect) return;
+                // unsaved changes: stay on the current node unless confirmed
+                if (jstreeOptions.confirmUnsaved && jstreeDirty
+                        && jstreeCurrentNode && jstreeCurrentNode !== data.node.id
+                        && !confirm(jstreeMsg.unsaved)) {
+                    jstreeReselect = true;
+                    data.instance.deselect_all(true);
+                    data.instance.select_node(jstreeCurrentNode, true);
+                    jstreeReselect = false;
+                    return;
+                }
+                jstreeCurrentNode = data.node.id;
+                $(".jstree-result").prepend('<div class="jstree-result-loader"><p>Lade Daten ...</p></div>');
                 $.ajax({
                     type: "GET",
                     url: url_click + chainCharakter +'id=' + data.node.id.replace("id", ""),
                     success: function (data, textStatus) {
-                        $(".jstree-result").html(data);
-                        if (typeof afterLoad === "function") {
-                            afterLoad();
-                        }
+                        jstreeShowResult(data);
                     },
                     error: function () {
                         // alert('Error loading Page!');
@@ -292,6 +321,7 @@ if (typeof jsonurl === 'undefined') {
             type: $(this).attr('method'), // GET or POST
             url: $(this).attr('action'), // the file to call
             success: function (response) { // on success..
+                jstreeDirty = false;
                 $('.jstree-result').html(response); // update the DIV
             }
         });
@@ -312,6 +342,7 @@ if (typeof jsonurl === 'undefined') {
                 type: "GET",
                 url: $(this).attr('href'),
                 success: function (response) {
+                    jstreeDirty = false;
                     $('.jstree-result').html(response);
                 }
             });
@@ -319,14 +350,19 @@ if (typeof jsonurl === 'undefined') {
         return false; // stop the browser following the link
     });
 
-    /* Tree click Preloader */
-    /* Every klick on a treeitem load the update in resonse div*/
-    $(document).ready(function () {
-        if ($('.jstree-result').length){
-            $(jstreediv).on("select_node.jstree", function (e, data) {
-                $(".jstree-result").prepend('<div class="jstree-result-loader"><p>Lade Daten ...</p></div>');
-            });
+    /* Load html into the result div */
+    function jstreeShowResult(html) {
+        jstreeDirty = false;
+        $(".jstree-result").html(html);
+        if (jstreeOptions.scrollTopOnLoad) window.scrollTo(0, 0);
+        if (typeof afterLoad === "function") {
+            afterLoad();
         }
+    }
+
+    /* Changes in a tree form mark the result div as unsaved */
+    $(document).on('input change', '.jstree-result form.jstree-form :input', function () {
+        jstreeDirty = true;
     });
 
 // JSON ONLY VERSION
