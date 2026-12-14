@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.19 (unreleased)
+## 1.0.19 (2026-12-14)
 
 ### Fixed
 - Moving or creating a node on the top level of the tree: jsTree sends `parent = "#"`, which was stored
